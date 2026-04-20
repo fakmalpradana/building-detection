@@ -9,52 +9,58 @@ data:
   raw_image_dir: "data/raw/images"        # directory of source .tif orthophotos
   raw_label_dir: "data/raw/labels"        # directory of .shp / .geojson / .gpkg
   processed_dir: "data/processed"         # tiled patches written here
-  patch_size: 256                          # pixels — size of crops from raw image
-  sr_scale: 2                              # super-resolution upscale factor
-  overlap: 64                              # overlap between patches (pixels)
+  patch_size: 512                          # pixels — input patch size (512 recommended)
+  sr_scale: 2                              # super-resolution upscale factor (only if use_sr=True)
+  overlap: 128                             # overlap between patches (pixels)
   label_extensions: [".shp", ".geojson", ".gpkg"]
-  # column in vector file that identifies building features (set null to use all)
+  # column in vector file that identifies building features (null = use all features)
   building_column: null
 
 # ── Model ────────────────────────────────────────────────────────────────────
 model:
-  # Super-Resolution generator
+  # ── SR module (only active when use_sr=True) ─────────────────────────────
+  # Set use_sr=false (default) to skip the Super Resolution module entirely.
+  # Recommended for most orthophotos that already have sufficient resolution.
+  # Set use_sr=true only for very low-res imagery requiring enhancement.
+  use_sr: false
+
+  # Super-Resolution generator params (ignored when use_sr=false)
   sr:
     in_channels: 3
     num_feat: 64                           # base feature channels in RRDB
     num_block: 6                           # number of RRDB blocks
     num_grow_ch: 32                        # dense layer growth channels
-    scale: 2                               # must match data.sr_scale
+    scale: 2                               # SR upscale factor (2 or 4)
 
   # Multitask U-Net backbone
   backbone:
     encoder_channels: [64, 128, 256, 512]  # progressive encoder depths
     decoder_channels: [256, 128, 64, 32]
-    in_channels: 3                         # RGB input after SR
+    in_channels: 3                         # RGB input
 
-  # Segmentation head outputs: [interior_prob, edge_prob]
+  # Segmentation head: [interior_prob, edge_prob]
   seg_head:
     out_channels: 2
 
-  # Frame Field head outputs: [Re(k0), Im(k0), Re(k1), Im(k1)]
+  # Frame Field head: [Re(k0), Im(k0), Re(k1), Im(k1)]
   frame_field_head:
     out_channels: 4
 
 # ── Training ─────────────────────────────────────────────────────────────────
 train:
-  epochs: 100
-  batch_size: 4
+  epochs: 50
+  batch_size: 8                            # A100: 8 (use_sr=False) / 4 (use_sr=True)
   num_workers: 4
   lr: 1.0e-4
   weight_decay: 1.0e-5
   scheduler: "cosine"                      # "cosine" | "step" | "none"
-  scheduler_T_max: 100
+  scheduler_T_max: 50
   grad_clip: 1.0
 
-  # Pre-train SR for this many epochs before joint training (0 = skip)
-  sr_pretrain_epochs: 10
+  # Pre-train SR for N epochs before joint training (0 = skip; ignored if use_sr=false)
+  sr_pretrain_epochs: 0
 
-  # Freeze SR weights after pre-training
+  # Freeze SR weights after pre-training (ignored if use_sr=false)
   freeze_sr_after_pretrain: false
 
   # Checkpoint directory
@@ -68,7 +74,7 @@ train:
 
 # ── Loss ─────────────────────────────────────────────────────────────────────
 loss:
-  # Adaptive loss weighting via homoscedastic uncertainty (Kendall et al.)
+  # Adaptive loss weighting via homoscedastic uncertainty (Kendall et al. 2018)
   adaptive_weights: true
 
   # Fixed weights used only when adaptive_weights=false
@@ -81,13 +87,13 @@ loss:
   lambda_align_edge: 0.2
   lambda_intedge: 0.1
 
-  # Boundary-weighted BCE: upweight loss near building edges
+  # Boundary-weighted BCE: upweight pixels near building edges
   edge_loss_weight: 3.0
 
 # ── Inference ────────────────────────────────────────────────────────────────
 inference:
-  patch_size: 256                          # must match data.patch_size
-  overlap: 64
+  patch_size: 512                          # must match data.patch_size
+  overlap: 128
   batch_size: 8
   confidence_threshold: 0.5               # interior segmentation threshold
   edge_threshold: 0.3                      # edge mask threshold
@@ -95,12 +101,8 @@ inference:
 
 # ── Polygonization ───────────────────────────────────────────────────────────
 polygonization:
-  # Active contour alignment iterations
   align_iterations: 5
   align_step_size: 0.1
-  # Douglas-Peucker simplification tolerance (pixels)
-  simplify_tolerance: 1.5
-  # Minimum polygon area in pixels (filters noise)
-  min_area: 20
-  # Minimum contour point count
-  min_points: 4
+  simplify_tolerance: 1.5                  # Douglas-Peucker ε in pixels
+  min_area: 20                             # minimum polygon area in pixels
+  min_points: 4                            # minimum contour point count
