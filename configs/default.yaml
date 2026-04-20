@@ -1,0 +1,106 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Building Footprint Extraction — Default Configuration
+# Paper: arXiv:2309.01656  "Building Footprint Extraction in Dense Areas using
+#        Super Resolution and Frame Field Learning"
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Paths ────────────────────────────────────────────────────────────────────
+data:
+  raw_image_dir: "data/raw/images"        # directory of source .tif orthophotos
+  raw_label_dir: "data/raw/labels"        # directory of .shp / .geojson / .gpkg
+  processed_dir: "data/processed"         # tiled patches written here
+  patch_size: 256                          # pixels — size of crops from raw image
+  sr_scale: 2                              # super-resolution upscale factor
+  overlap: 64                              # overlap between patches (pixels)
+  label_extensions: [".shp", ".geojson", ".gpkg"]
+  # column in vector file that identifies building features (set null to use all)
+  building_column: null
+
+# ── Model ────────────────────────────────────────────────────────────────────
+model:
+  # Super-Resolution generator
+  sr:
+    in_channels: 3
+    num_feat: 64                           # base feature channels in RRDB
+    num_block: 6                           # number of RRDB blocks
+    num_grow_ch: 32                        # dense layer growth channels
+    scale: 2                               # must match data.sr_scale
+
+  # Multitask U-Net backbone
+  backbone:
+    encoder_channels: [64, 128, 256, 512]  # progressive encoder depths
+    decoder_channels: [256, 128, 64, 32]
+    in_channels: 3                         # RGB input after SR
+
+  # Segmentation head outputs: [interior_prob, edge_prob]
+  seg_head:
+    out_channels: 2
+
+  # Frame Field head outputs: [Re(k0), Im(k0), Re(k1), Im(k1)]
+  frame_field_head:
+    out_channels: 4
+
+# ── Training ─────────────────────────────────────────────────────────────────
+train:
+  epochs: 100
+  batch_size: 4
+  num_workers: 4
+  lr: 1.0e-4
+  weight_decay: 1.0e-5
+  scheduler: "cosine"                      # "cosine" | "step" | "none"
+  scheduler_T_max: 100
+  grad_clip: 1.0
+
+  # Pre-train SR for this many epochs before joint training (0 = skip)
+  sr_pretrain_epochs: 10
+
+  # Freeze SR weights after pre-training
+  freeze_sr_after_pretrain: false
+
+  # Checkpoint directory
+  checkpoint_dir: "checkpoints"
+  save_every: 5                            # save checkpoint every N epochs
+  resume: null                             # path to checkpoint to resume from
+
+  # Logging
+  log_dir: "runs"
+  log_every: 20                            # log every N batches
+
+# ── Loss ─────────────────────────────────────────────────────────────────────
+loss:
+  # Adaptive loss weighting via homoscedastic uncertainty (Kendall et al.)
+  adaptive_weights: true
+
+  # Fixed weights used only when adaptive_weights=false
+  lambda_seg: 1.0
+  lambda_frame: 1.0
+
+  # Frame field sub-loss weights
+  lambda_smooth: 0.5
+  lambda_align_int: 0.2
+  lambda_align_edge: 0.2
+  lambda_intedge: 0.1
+
+  # Boundary-weighted BCE: upweight loss near building edges
+  edge_loss_weight: 3.0
+
+# ── Inference ────────────────────────────────────────────────────────────────
+inference:
+  patch_size: 256                          # must match data.patch_size
+  overlap: 64
+  batch_size: 8
+  confidence_threshold: 0.5               # interior segmentation threshold
+  edge_threshold: 0.3                      # edge mask threshold
+  output_format: "geojson"                 # "geojson" | "gpkg"
+
+# ── Polygonization ───────────────────────────────────────────────────────────
+polygonization:
+  # Active contour alignment iterations
+  align_iterations: 5
+  align_step_size: 0.1
+  # Douglas-Peucker simplification tolerance (pixels)
+  simplify_tolerance: 1.5
+  # Minimum polygon area in pixels (filters noise)
+  min_area: 20
+  # Minimum contour point count
+  min_points: 4
