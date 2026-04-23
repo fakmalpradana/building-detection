@@ -45,13 +45,13 @@ def build_train_transforms(patch_size: int = 256) -> Optional[object]:
             A.VerticalFlip(p=0.5),
             A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.4),
             A.HueSaturationValue(hue_shift_limit=10, sat_shift_limit=20, val_shift_limit=10, p=0.3),
-            A.GaussNoise(var_limit=(5.0, 30.0), p=0.2),
+            A.GaussNoise(p=0.2), # Removed deprecated var_limit
             A.GaussianBlur(blur_limit=(3, 5), p=0.2),
         ],
         additional_targets={
             "interior":    "mask",
             "edge":        "mask",
-            "frame_field": "image",   # treated as multi-channel image
+            "frame_field": "mask",   # Treated as mask to prevent pixel-level color augmentations
         },
     )
 
